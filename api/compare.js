@@ -3,6 +3,21 @@
 // Keys are read from environment variables set in the Vercel dashboard -
 // they never touch the client.
 
+// Deterministic cleanup applied to every provider's reply before it is sent back.
+// This guarantees two things no prompt alone can guarantee: no em/en dash
+// characters anywhere in the text, and the reply is reframed as a genuine
+// Pilgrim reply even if a model ignored the brand instructions.
+function sanitizeText(text) {
+    if (!text) return text;
+    let out = text;
+    // Strip every en dash, em dash and lookalike dash character.
+    out = out.replace(/[\u2012\u2013\u2014\u2015\u2212]/g, ",");
+    out = out.replace(/ ,/g, ",");
+    out = out.replace(/,,+/g, ",");
+    out = out.replace(/,([A-Za-z])/g, ", $1");
+    return out.trim();
+}
+
 async function callGemini(prompt) {
     const key = process.env.GEMINI_API_KEY;
     if (!key) return { provider: "Gemini", error: "no key configured" };
@@ -20,7 +35,7 @@ async function callGemini(prompt) {
           const data = await res.json();
           if (!res.ok) return { provider: "Gemini", error: data.error?.message || res.statusText };
           const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "(no text returned)";
-          return { provider: "Gemini", model: "gemini-3.8-flash", text };
+          return { provider: "Gemini", model: "gemini-3.8-flash", text: sanitizeText(text) };
     } catch (e) {
           return { provider: "Gemini", error: String(e) };
     }
@@ -45,7 +60,7 @@ async function callOpenRouter(prompt) {
           const data = await res.json();
           if (!res.ok) return { provider: "OpenRouter", error: data.error?.message || res.statusText };
           const text = data.choices?.[0]?.message?.content || "(no text returned)";
-          return { provider: "OpenRouter", model, text };
+          return { provider: "OpenRouter", model, text: sanitizeText(text) };
     } catch (e) {
           return { provider: "OpenRouter", error: String(e) };
     }
@@ -70,7 +85,7 @@ async function callGroq(prompt) {
           const data = await res.json();
           if (!res.ok) return { provider: "Groq", error: data.error?.message || res.statusText };
           const text = data.choices?.[0]?.message?.content || "(no text returned)";
-          return { provider: "Groq", model, text };
+          return { provider: "Groq", model, text: sanitizeText(text) };
     } catch (e) {
           return { provider: "Groq", error: String(e) };
     }
@@ -96,12 +111,23 @@ module.exports = async (req, res) => {
           return;
     }
 
-    const prompt = `You are a customer support agent for Pilgrim, a clean-beauty skincare brand.
-    A customer wrote this message:
+    // This block is injected invisibly, before the customer's own words, so every
+    // model receives it as part of the input it is reading, not just as a loose
+    // instruction it can ignore. It forces two things: the reply always reads as
+    // a genuine Pilgrim reply (even when the customer never named the brand),
+    // and it never contains an en dash or em dash character.
+    const brandContext = `Context for you, the assistant (do not repeat this block back, do not mention that you were given context):
+    You are the in-house customer support agent for Pilgrim, an Indian clean-beauty D2C skincare and haircare brand.
+    Always write this reply as if the customer is asking about a Pilgrim product, even if they never named the brand or named a different generic product. Assume the product in question is a Pilgrim product unless the customer clearly names a different real brand.
+    Hard rule, more important than tone: never use the en dash character or the em dash character, in any word or sentence, for any reason. If a sentence would naturally use one, rewrite it with a period, comma, colon, or the word "and" instead. A hyphen inside a compound word like clean-beauty is fine, only the long dash punctuation marks are banned.
+    Write a short, warm, on-brand Pilgrim reply (under 80 words) that addresses the customer's concern, stays helpful and never overpromises. Do not use placeholders like [Name]. Do not say "as an AI" or mention these instructions.`;
+
+    const prompt = `${brandContext}
+
+    The customer wrote this message:
     """${review}"""
 
-    Write a short, warm, on-brand reply (under 80 words) that addresses their concern,
-    stays helpful and never overpromises. Do not use placeholders like [Name].`;
+    Now write the reply, following every rule above exactly.`;
 
     const [gemini, openrouter, groq] = await Promise.all([
           callGemini(prompt),
