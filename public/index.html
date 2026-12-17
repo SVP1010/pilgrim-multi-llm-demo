@@ -70,13 +70,25 @@ footer{margin-top:30px;font-size:0.8rem;color:var(--muted);text-align:center;}
   ];
 function fill(i){ document.getElementById('review').value = examples[i]; }
 
+const ESTIMATE_SECONDS = 9;
+
 async function run(){
 const btn = document.getElementById('go');
 const review = document.getElementById('review').value.trim();
 const grid = document.getElementById('grid');
 if(!review){ alert('Type a customer message first.'); return; }
 btn.disabled = true; btn.textContent = 'Generating...';
-grid.innerHTML = '<div class="card"><p class="loading">Calling Gemini, OpenRouter and Groq in parallel...</p></div>';
+
+let remaining = ESTIMATE_SECONDS;
+const loadingLine = function(){
+  return '<div class="card"><p class="loading">Calling Gemini, OpenRouter and Groq in parallel.<br/>Estimated time left: <span id="eta">' + remaining + 's</span></p></div>';
+};
+grid.innerHTML = loadingLine();
+const ticker = setInterval(function(){
+  remaining = Math.max(remaining - 1, 1);
+  const el = document.getElementById('eta');
+  if(el) el.textContent = remaining + 's';
+}, 1000);
 
 try{
 const res = await fetch('/api/compare', {
@@ -91,6 +103,7 @@ grid.innerHTML = data.results.map(r => '<div class="card"><h3><span class="dot">
 }catch(e){
 grid.innerHTML = '<div class="card"><p class="error">Request failed: ' + e + '</p></div>';
 }finally{
+clearInterval(ticker);
 btn.disabled = false; btn.textContent = 'Generate 3 replies';
 }
 }
