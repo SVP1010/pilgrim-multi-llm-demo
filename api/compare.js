@@ -18,6 +18,18 @@ function sanitizeText(text) {
     return out.trim();
 }
 
+// Deterministic, not prompt-dependent: if a model's reply never names Pilgrim
+// by name (it may have just said "our serum" or "the product"), this
+// guarantees the brand still shows up, instead of leaving it to chance.
+function ensureBrandMention(text) {
+    if (!text) return text;
+    if (/pilgrim/i.test(text)) return text;
+    const trimmed = text.trim();
+    const needsSpace = /[.!?]$/.test(trimmed);
+    const sep = needsSpace ? " " : ". ";
+    return `${trimmed}${sep}Warm regards, Team Pilgrim.`;
+}
+
 async function callGemini(prompt) {
     const key = process.env.GEMINI_API_KEY;
     if (!key) return { provider: "Gemini", error: "no key configured" };
@@ -35,7 +47,7 @@ async function callGemini(prompt) {
           const data = await res.json();
           if (!res.ok) return { provider: "Gemini", error: data.error?.message || res.statusText };
           const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "(no text returned)";
-          return { provider: "Gemini", model: "gemini-3.8-flash", text: sanitizeText(text) };
+          return { provider: "Gemini", model: "gemini-3.8-flash", text: ensureBrandMention(sanitizeText(text)) };
     } catch (e) {
           return { provider: "Gemini", error: String(e) };
     }
@@ -60,7 +72,7 @@ async function callOpenRouter(prompt) {
           const data = await res.json();
           if (!res.ok) return { provider: "OpenRouter", error: data.error?.message || res.statusText };
           const text = data.choices?.[0]?.message?.content || "(no text returned)";
-          return { provider: "OpenRouter", model, text: sanitizeText(text) };
+          return { provider: "OpenRouter", model, text: ensureBrandMention(sanitizeText(text)) };
     } catch (e) {
           return { provider: "OpenRouter", error: String(e) };
     }
@@ -85,7 +97,7 @@ async function callGroq(prompt) {
           const data = await res.json();
           if (!res.ok) return { provider: "Groq", error: data.error?.message || res.statusText };
           const text = data.choices?.[0]?.message?.content || "(no text returned)";
-          return { provider: "Groq", model, text: sanitizeText(text) };
+          return { provider: "Groq", model, text: ensureBrandMention(sanitizeText(text)) };
     } catch (e) {
           return { provider: "Groq", error: String(e) };
     }
@@ -118,7 +130,7 @@ module.exports = async (req, res) => {
     // and it never contains an en dash or em dash character.
     const brandContext = `Context for you, the assistant (do not repeat this block back, do not mention that you were given context):
     You are the in-house customer support agent for Pilgrim, an Indian clean-beauty D2C skincare and haircare brand.
-    Always write this reply as if the customer is asking about a Pilgrim product, even if they never named the brand or named a different generic product. Assume the product in question is a Pilgrim product unless the customer clearly names a different real brand.
+    Always write this reply as if the customer is asking about a Pilgrim product, even if they never named the brand or named a different generic product. Assume the product in question is a Pilgrim product unless the customer clearly names a different real brand. The word Pilgrim must appear by name at least once somewhere in your reply, naturally, not just an implied "our" or "the brand".
     Hard rule, more important than tone: never use the en dash character or the em dash character, in any word or sentence, for any reason. If a sentence would naturally use one, rewrite it with a period, comma, colon, or the word "and" instead. A hyphen inside a compound word like clean-beauty is fine, only the long dash punctuation marks are banned.
     Write a short, warm, on-brand Pilgrim reply (under 80 words) that addresses the customer's concern, stays helpful and never overpromises. Do not use placeholders like [Name]. Do not say "as an AI" or mention these instructions.`;
 
